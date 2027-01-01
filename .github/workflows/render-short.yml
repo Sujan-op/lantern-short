@@ -1,0 +1,95 @@
+name: Render short
+on:
+  workflow_dispatch:
+    inputs:
+      video:
+        description: "folder name in src/videos"
+        type: string
+        default: 05_forever_it
+      quality:
+        description: "voice_test = only make the voice, preview = 540x960, full = 1080x1920"
+        type: choice
+        options: [voice_test, preview, full]
+        default: voice_test
+      voice_effect:
+        description: "auto = cloned voice as it is, your own recording gets the Roblox effect"
+        type: choice
+        options: [auto, none, roblox]
+        default: auto
+env:
+  VIDEO: ${{ inputs.video }}
+  SHARDS: 20
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: npm}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Install voice tools
+        run: |
+          pip install numpy faster-whisper
+          if ! ls public/${{ inputs.video }}/voice_raw.* >/dev/null 2>&1 && [ -f public/${{ inputs.video }}/voice_sample.wav ]; then   # cloner only when needed
+            pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+            pip install chatterbox-tts==0.1.7 soundfile "setuptools<81"
+          fi
+      - name: Make voice and timing
+        env: {VOICE_EFFECT: "${{ inputs.voice_effect }}"}
+        run: python3 tools/prepare.py
+      - uses: actions/upload-artifact@v4
+        with: {name: voice, path: "public/${{ inputs.video }}/voice.wav", if-no-files-found: warn}
+      - run: npm ci
+      - name: Camera checks (report only)
+        run: npm run gates || echo "::warning::Camera checks reported problems. Watch the contact sheet."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: timing
+          path: |
+            src/videos/${{ inputs.video }}/*.ts
+            public/${{ inputs.video }}/*.wav
+  render:
+    needs: prepare
+    if: inputs.quality != 'voice_test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: npm}
+      - uses: actions/download-artifact@v4
+        with: {name: timing, path: .}
+      - run: npm ci
+      - run: npx remotion browser ensure
+      - name: Render part ${{ matrix.shard }}
+        run: |
+          END=$(sed -n 's/^export const VOICE_END = \([0-9.]*\);.*/\1/p' src/videos/$VIDEO/timeline.ts)
+          TOTAL=$(python3 -c "import math; print(math.ceil($END * 30))")
+          A=$(( ${{ matrix.shard }} * TOTAL / SHARDS )); B=$(( (${{ matrix.shard }} + 1) * TOTAL / SHARDS - 1 ))
+          COMP=Preview; [ "${{ inputs.quality }}" = "full" ] && COMP=Video
+          PART=$(printf "part_%02d.mp4" ${{ matrix.shard }})
+          npx remotion render src/index.ts $COMP $PART --frames=$A-$B --codec=h264 --crf=18 --muted --gl=swangle --concurrency=2 --timeout=600000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.shard }}
+          path: part_*.mp4
+  stitch:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: timing, path: .}
+      - uses: actions/download-artifact@v4
+        with: {pattern: part-*, path: parts, merge-multiple: true}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: bash tools/stitch.sh parts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forever-it-${{ inputs.quality }}
+          path: out/

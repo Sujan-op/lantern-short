@@ -1,0 +1,11 @@
+# shot  mood            (calm happy mystery sneaky chase battle tension spooky sad dream night victory)
+hook    mystery
+home    calm
+knock   tension
+voice   spooky
+behind  spooky
+# shot  +sound  delay   (whoosh boom hit crack riser knock step)
+knock   +knock  0.3
+door    +riser  0
+empty   +boom   0.1
+behind  +boom   1.2

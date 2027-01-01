@@ -1,0 +1,54 @@
+name: Render lantern
+on:
+  workflow_dispatch:
+    inputs:
+      quality:
+        description: "preview = 540x960, full = 1080x1920"
+        type: choice
+        options: [preview, full]
+        default: preview
+env:
+  VIDEO: 11_lantern
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: npm}
+      - run: npm ci
+      - run: npx remotion browser ensure
+      - name: Render part ${{ matrix.shard }}
+        run: |
+          TOTAL=3558
+          A=$(( ${{ matrix.shard }} * TOTAL / 20 )); B=$(( (${{ matrix.shard }} + 1) * TOTAL / 20 - 1 ))
+          COMP=Preview; [ "${{ inputs.quality }}" = "full" ] && COMP=Video
+          npx remotion render src/index.ts $COMP $(printf "part_%02d.mp4" ${{ matrix.shard }}) --frames=$A-$B --codec=h264 --crf=18 --muted --gl=swangle --concurrency=2 --timeout=600000
+      - uses: actions/upload-artifact@v4
+        with: {name: "part-${{ matrix.shard }}", path: part_*.mp4}
+  stitch:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: part-*, path: parts, merge-multiple: true}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Join parts and add voice (and music if present)
+        run: |
+          mkdir -p out
+          ls parts/part_*.mp4 | sort | sed "s|^|file '$PWD/|;s|$|'|" > list.txt
+          ffmpeg -v error -f concat -safe 0 -i list.txt -c copy silent.mp4
+          P=public/11_lantern
+          if [ -f $P/music.mp3 ]; then
+            ffmpeg -v error -i silent.mp4 -i $P/voice.wav -i $P/music.mp3 -filter_complex "[2:a]volume=0.18[m];[1:a][m]amix=inputs=2:normalize=0:duration=first,loudnorm=I=-14:TP=-1.5,aresample=48000,apad[a]" -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 192k -shortest out/lantern.mp4
+          else
+            ffmpeg -v error -i silent.mp4 -i $P/voice.wav -filter_complex "[1:a]loudnorm=I=-14:TP=-1.5,aresample=48000,apad[a]" -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 192k -shortest out/lantern.mp4
+          fi
+      - uses: actions/upload-artifact@v4
+        with: {name: "lantern-${{ inputs.quality }}", path: out/lantern.mp4}

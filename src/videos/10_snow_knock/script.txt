@@ -1,0 +1,11 @@
+[hook] In this town, never answer a knock while it's snowing.
+[village] The snow covers every footprint. So nobody can tell who came to your door.
+
+[home] I was home alone when the storm hit. [knock] Then somebody knocked. Three times.
+
+[scared] Grandma said it sounds like someone you love.
+[voice] And then it spoke, in my best friend's voice. "Please. It's so cold."
+
+[door] I opened the door.
+
+[empty] Nobody was there. No footprints. [behind] But behind me, someone was already sitting by the fire.

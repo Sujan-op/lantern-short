@@ -1,0 +1,4 @@
+node_modules/
+out/
+parts/
+words.json
